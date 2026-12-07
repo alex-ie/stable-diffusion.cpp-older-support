@@ -211,7 +211,7 @@ jobs:
 
 
 
-  ubuntu-22.04-cmake-vulkan:
+  ubuntu-2204-cmake-vulkan:
     runs-on: ubuntu-22.04
 
     steps:
@@ -939,7 +939,7 @@ jobs:
     needs:
       - ubuntu-latest-cmake
       - ubuntu-latest-cmake-vulkan
-      - ubuntu-22.04-cmake-vulkan
+      - ubuntu-2204-cmake-vulkan
       - ubuntu-latest-rocm
       - macOS-latest-cmake
       - windows-latest-cmake
