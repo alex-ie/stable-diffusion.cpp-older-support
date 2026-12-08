@@ -209,7 +209,6 @@ jobs:
             sd-${{ env.BRANCH_NAME }}-${{ steps.commit.outputs.short }}-bin-${{ steps.system-info.outputs.OS_TYPE }}-${{ steps.system-info.outputs.OS_NAME }}-${{ steps.system-info.outputs.OS_VERSION }}-${{ steps.system-info.outputs.CPU_ARCH }}-vulkan.zip
 
 
-
   ubuntu-2204-cmake:
     runs-on: ubuntu-22.04
 
@@ -307,12 +306,9 @@ jobs:
         run: |
           wget -qO - https://packages.lunarg.com/lunarg-signing-key-pub.asc | sudo apt-key add -
           sudo wget -qO /etc/apt/sources.list.d/lunarg-vulkan-jammy.list https://packages.lunarg.com/vulkan/lunarg-vulkan-jammy.list
-          sudo apt-get update -y
+          sudo apt-get update
           sudo apt-get install -y build-essential vulkan-sdk libssl-dev
           
-          sudo apt-get update
-          sudo apt-get install -y build-essential libvulkan-dev glslc spirv-headers libssl-dev
-
       - name: Build
         id: cmake_build
         run: |
@@ -1014,8 +1010,8 @@ jobs:
       contents: write
 
     needs:
-      - ubuntu-2204-cmake
       - ubuntu-2204-cmake-vulkan
+      - ubuntu-2204-cmake
       - ubuntu-latest-cmake
       - ubuntu-latest-cmake-vulkan
       - ubuntu-latest-rocm
