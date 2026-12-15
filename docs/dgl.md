@@ -115,7 +115,8 @@ fn main() {
 - `fold(items, initial, process = function, other_parameter = value)` passes
   the previous result and the current item as the first two parameters. The
   function must return the same type and fields as `initial`. An empty typed
-  list returns `initial`.
+  list returns `initial`. `map` and `fold` also accept an empty `[]` literal,
+  such as an empty `var` list; the callback is still checked for its result type.
 - `items[index]` selects a list element; `items[start:end]` selects a list slice.
   `tensor::to_list(tensor::arange(seed, seed + count))` supplies consecutive
   integer seeds to `map`. The range end is exclusive.
@@ -371,7 +372,16 @@ use `items[-count:]`. This clips to the whole list when `count` exceeds its leng
 Use `items[:0]` for an empty slice. Empty `map` results retain the callback's
 inferred return type for that call, such as `list<int>` or `list<tensor>`.
 `list::replace` remains the functional update operation; `map` and `fold`
-continue to iterate lists only.
+continue to iterate lists only. `list::concat(first, second)` joins two lists
+with the same element type; integer and floating-point lists join as numbers.
+Dictionaries in the result expose only the fields both lists share, while each
+item keeps all of its own fields. Choose optional items with a conditional and
+an empty slice, then concatenate:
+
+```dgl
+audio_blocks = if use_audio { [{kind = "audio", audio = 0}] } else { [{kind = "audio", audio = 0}][:0] }
+blocks = list::concat([{kind = "image", video = 0}], audio_blocks)
+```
 
 Axes follow DGL shape order: axis 0 is the lowest, contiguous dimension.
 Integer indices remove their axis; slices keep it. Omitted trailing axes are
@@ -558,15 +568,16 @@ a separate file. `path` selects the main text encoder weights; use `clip_l_path`
 Component loaders accept `backend`, `params_backend`,
 `wtype`, `tensor_type_rules`, `split_mode`, `attn_type` and `conv_direct_mode`.
 Pass one setting per loader parameter. `attn_type` accepts `"auto"`, `"flash"`,
-`"sage"`, `"int8"` (alias `"i8"`), `"sol"`, or `"off"`. `"sage"` and `"int8"`
+`"sage"`, `"int8"` (alias `"i8"`), `"sol"`, `"spark"`, or `"off"`. `"sage"` and `"int8"`
 select CUDA quantized attention in DiT and AnimateDiff models. `"sol"` selects
 [Sol-Attn](guides/backend.md#attention-type---attn-type) for compatible diffusion
-layers and falls back to flash attention elsewhere. Other
+layers. `"spark"` selects [Spark-Attn](guides/performance.md#spark-attn).
+Both fall back to flash attention elsewhere. Other
 component loaders use their fallback attention mode. `conv_direct_mode` accepts
 `"auto"`, `"on"` or `"off"`. The former `flash_attn_mode` (`"auto"`, `"on"`, `"off"`)
 and `sage_attn` parameters remain as aliases; they are used when `attn_type` is
 `"auto"`, and each one that conflicts with a non-auto `attn_type` is an error;
-`flash_attn_mode = "on"` agrees with `"sage"`, `"int8"`, and `"sol"`. Alongside
+`flash_attn_mode = "on"` agrees with `"sage"`, `"int8"`, `"sol"`, and `"spark"`. Alongside
 these settings, `flash_attn_mode` selects attention for non-diffusion components.
 These options apply only to the model returned by that loader. For example:
 
@@ -620,6 +631,21 @@ draft = apply_lora(base, style, weight = 0.8, mode = "merge")
 refine = apply_lora(draft, detail, weight = 0.4)
 ```
 
+For a list of adapters, such as one chosen in a script form, `load_loras`
+loads every path in a list and `apply_loras` applies them in order with one
+weight per adapter. Pass `var` lists or list literals; an empty list returns
+the model unchanged.
+
+```dgl
+loras = load_loras(lora_paths)
+model = apply_loras(base_model, loras, weights = lora_strengths)
+text = apply_loras(base_text, loras, weights = lora_strengths, require_match = false)
+```
+
+A LoRA with no parameters for the model is an error. Pass
+`require_match = false` to skip such LoRAs instead, as for a text encoder that
+many UNet LoRAs leave untouched.
+
 The optional `mode` applies to the entire returned combination. Omitting it
 inherits the input model's mode. The same adapter handle can be used on any
 weighted model when the adapter contains matching parameters for that model.
@@ -633,8 +659,8 @@ to RAM and VRAM pressure. Run-once contexts can release shared buffers after
 their last use.
 In both persistent and run-once contexts, `auto` selects `merge` for
 unquantized and [INT8 tensorwise weights](guides/int8_convrot.md) on the compute
-backend without row splitting. It selects `forward` for other quantized
-formats, offloaded weights, or row-split weights.
+backend or in CPU RAM. It selects `forward` for row splitting, disk offload,
+weights stored on a different GPU, or other quantized formats.
 
 The deprecated names `immediately` (use `merge`) and `at_runtime` (use
 `forward`) are still accepted and will be removed in a future release.
@@ -1219,11 +1245,8 @@ and the extension against the MIME type. Image and video output embeds the
 current program when the context's `embed_metadata` option is enabled. Supply
 `metadata` explicitly when encoding output from another DGL run.
 
-`media::read_metadata(path, format="text", raw=false, brief=false, structural=false)`
-returns a text report or a JSON string when `format="json"`. It follows the
-context's file read policy and works without a model. See
-[generation metadata](guides/generation_metadata.md) for file metadata and
-WebUI infotext.
+See [generation metadata](guides/generation_metadata.md) for reading file
+metadata and WebUI infotext.
 
 ### FFmpeg fallback
 
@@ -1597,7 +1620,7 @@ fn main() {
   The SeFi solver uses Euler and accepts repeated sigma values in either
   schedule. It shares mask, finish, cache and callback handling with `sample`.
   Slice out texture channels `[16, 144)` before converting them for the VAE.
-- [AnimateDiff](../dgl-templates/animatediff/animatediff-realisticvision-v6-txt2video-cpu-offload.dgl) loads a motion module with
+- [AnimateDiff](../dgl-templates/animatediff/animatediff-realisticvision-v6-txt2video.dgl) loads a motion module with
   `animatediff::load` and attaches it to a compatible SD 1.5 UNet with
   `animatediff::apply`. The frame count comes from the batch axis of the UNet
   latent. [Wan I2V](../dgl-templates/wan/wan2-1-i2v-14b.dgl),
@@ -1827,6 +1850,7 @@ argument for each selected module.
 | `auto_fit` | `--auto-fit on\|off` | On |
 | `batched_cfg` | `--batched-cfg on\|off` | On |
 | `embed_metadata` | `--disable-image-metadata` to turn off | On |
+| `log_execution_time` | C API only | On |
 | `enable_mmap` | `--mmap` | Off |
 | `eager_load` | `--eager-load` | Off |
 | `disable_prefetch` | `--disable-prefetch` | Off |

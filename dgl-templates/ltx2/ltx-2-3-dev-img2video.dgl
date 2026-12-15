@@ -12,6 +12,10 @@ var {
     vae_path = "models/vae/ltx-2.3-22b-dev_video_vae.safetensors"
     # @input {"type":"model","label":"Audio VAE","category":"vae"}
     audio_vae_path = "models/vae/ltx-2.3-22b-dev_audio_vae.safetensors"
+    # @input {"type":"model","label":"LoRAs","category":"loras","list":true,"pair":"lora_strengths"}
+    lora_paths = []
+    # @input {"type":"number","label":"LoRA strength","list":true,"default":1}
+    lora_strengths = []
 
     # @input {"type":"image","label":"First frame"}
     first_frame_path = "input/ernie_image/turbo_example.png"
@@ -50,13 +54,18 @@ var {
     audio_scale = 1
 }
 
-fn fit_canvas(input, width, height, mode) {
+fn fit_keyframe(input, width, height) {
     shape = tensor::shape(input)
     crop_width = math::min(shape[1], math::floor(shape[2] * width / height))
     crop_height = math::min(shape[2], math::floor(shape[1] * height / width))
     start = [math::floor((shape[1] - crop_width) / 2), math::floor((shape[2] - crop_height) / 2)]
     cropped = tensor::crop(input, axes = [1, 2], start = start, size = [crop_width, crop_height])
-    return tensor::interpolate(cropped, size = [width, height], axes = [1, 2], mode = mode)
+    # DGL if conditions must be known before runtime tensor sizes are available.
+    min_growth = math::min(width - crop_width, height - crop_height)
+    downscale = math::min(1, -math::min(0, min_growth))
+    filters = [{mode = "nearest", antialias = false}, {mode = "lanczos", antialias = true}]
+    filter = filters[downscale]
+    return tensor::interpolate(cropped, size = [width, height], axes = [1, 2], mode = filter.mode, antialias = filter.antialias)
 }
 
 fn pack_av(video, audio, audio_scale) {
@@ -78,13 +87,15 @@ fn unpack_audio(packed, channels, audio_shape, audio_scale) {
 fn main() {
     first_frame = image::load(first_frame_path)
 
-    model = load_dit(model_path, family = "ltxav", params_backend = "cpu")
+    loras = load_loras(lora_paths)
+    base_model = load_dit(model_path, family = "ltxav", params_backend = "cpu")
+    model = apply_loras(base_model, loras, weights = lora_strengths)
     text = load_text_encoder(text_path, connectors_path = connectors_path, family = "ltxav", params_backend = "cpu", projection_path = model_path)
     vae = load_vae(vae_path, family = "ltxav", params_backend = "cpu")
 
     rng = make_rng(rng_type, seed = seed)
     video_base = tensor::zeros(latent_shape(vae, width = width, height = height, frames = frames))
-    first_frame_pixels = tensor::unsqueeze(image::to_f32(fit_canvas(first_frame, width, height, mode = "nearest"), channels = 3), axis = 2)
+    first_frame_pixels = tensor::unsqueeze(image::to_f32(fit_keyframe(first_frame, width, height), channels = 3), axis = 2)
     video_shape = tensor::shape(video_base)
     video_mask = tensor::full([video_shape[0], video_shape[1], video_shape[2], 1, 1], 1)
     first_latent = vae_to_dit_latents(vae, vae_encode(vae, first_frame_pixels, rng = rng))
